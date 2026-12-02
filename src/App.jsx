@@ -11,6 +11,7 @@ import './App.css'
 
 const TODAY = new Date().toISOString().slice(0, 10)
 
+// Les tracés SVG sont centralisés pour réutiliser les mêmes icônes dans toute l'interface.
 const iconPaths = {
   clock: 'M12 8v4l2.5 2.5M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
   dashboard: 'M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z',
@@ -28,6 +29,7 @@ const iconPaths = {
   fingerprint: 'M12 11a2 2 0 0 0-2 2c0 3-1 5-2 7m4-13a4 4 0 0 0-4 4c0 2.5-.5 4.5-1.5 6.5M12 7a6 6 0 0 0-6 6c0 1-.1 2-.4 3M12 3a10 10 0 0 0-10 10m10-6a6 6 0 0 1 6 6c0 3-.5 5-1.5 7m-4.5-9a2 2 0 0 1 2 2c0 2-.2 3.5-.7 5M12 3a10 10 0 0 1 10 10c0 2.5-.3 4.5-1 6.5',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 13h4',
   filter: 'M4 5h16M7 12h10m-7 7h4',
+  print: 'M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2m-12-4h12v8H6z',
 }
 
 function Icon({ name, size = 18, strokeWidth = 1.8 }) {
@@ -48,6 +50,7 @@ function Icon({ name, size = 18, strokeWidth = 1.8 }) {
   )
 }
 
+// Données locales temporaires : elles seront remplacées par les réponses de l'API.
 const seedEmployees = [
   { id: 'EMP-001', firstName: 'Camille', lastName: 'Laurent', department: 'Marketing', role: 'Responsable marketing', biometricEnrolled: true },
   { id: 'EMP-002', firstName: 'Thomas', lastName: 'Bernard', department: 'Ingénierie', role: 'Développeur senior', biometricEnrolled: true },
@@ -70,7 +73,7 @@ const todayAttendance = [
   { employeeId: 'EMP-004', date: TODAY, time: '08:31', status: 'ontime' },
   { employeeId: 'EMP-005', date: TODAY, time: '', status: 'absent' },
   { employeeId: 'EMP-006', date: TODAY, time: '08:48', status: 'ontime' },
-  { employeeId: 'EMP-007', date: TODAY, time: '', status: 'leave' },
+  { employeeId: 'EMP-007', date: TODAY, time: '', status: 'absent' },
   { employeeId: 'EMP-008', date: TODAY, time: '08:59', status: 'ontime' },
   { employeeId: 'EMP-009', date: TODAY, time: '09:12', status: 'late' },
   { employeeId: 'EMP-010', date: TODAY, time: '08:45', status: 'ontime' },
@@ -101,7 +104,66 @@ const statusLabels = {
 }
 
 const departments = ['Marketing', 'Ingénierie', 'Ressources humaines', 'Finance', 'Opérations', 'Design']
+const leaveTypes = ['Congé payé', 'RTT', 'Congé maladie', 'Congé sans solde', 'Absence exceptionnelle']
 
+// Compte les jours du lundi au vendredi, dates de début et de fin incluses.
+function calculateWorkingDays(startDate, endDate) {
+  const date = new Date(`${startDate}T12:00:00`)
+  const lastDate = new Date(`${endDate}T12:00:00`)
+  let workingDays = 0
+
+  while (date <= lastDate) {
+    if (date.getDay() !== 0 && date.getDay() !== 6) workingDays += 1
+    date.setDate(date.getDate() + 1)
+  }
+
+  return workingDays
+}
+
+// Un congé saisi par l'administrateur prévaut sur le statut d'absence du pointage.
+function getAttendanceStatus(entry, leaveRecords) {
+  const hasRecordedLeave = leaveRecords.some((record) => (
+    record.employeeId === entry.employeeId &&
+    record.startDate <= entry.date &&
+    record.endDate >= entry.date
+  ))
+  return hasRecordedLeave ? 'leave' : entry.status
+}
+
+// Ajoute les jours ouvrés de congé à l'historique et met à jour les pointages existants.
+function synchronizeAttendanceWithLeaves(attendance, leaveRecords) {
+  const entries = new Map(attendance.map((entry) => [`${entry.employeeId}:${entry.date}`, entry]))
+
+  leaveRecords.forEach((record) => {
+    const date = new Date(`${record.startDate}T12:00:00`)
+    const lastDate = new Date(`${record.endDate}T12:00:00`)
+
+    while (date <= lastDate) {
+      if (date.getDay() !== 0 && date.getDay() !== 6) {
+        const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+        const key = `${record.employeeId}:${dateKey}`
+        const existingEntry = entries.get(key)
+        entries.set(key, existingEntry ? { ...existingEntry, status: 'leave' } : {
+          employeeId: record.employeeId,
+          date: dateKey,
+          time: '',
+          status: 'leave',
+        })
+      }
+      date.setDate(date.getDate() + 1)
+    }
+  })
+
+  return Array.from(entries.values())
+}
+
+// Conserve les congés saisis sur cet appareil en attendant le branchement à l'API.
+function loadLeaveRecords() {
+  const savedRecords = window.localStorage.getItem('timetrack.leaveRecords')
+  return savedRecords ? JSON.parse(savedRecords) : []
+}
+
+// Petits utilitaires de présentation partagés par les différents écrans.
 function initials(employee) {
   return `${employee.firstName[0]}${employee.lastName[0]}`.toUpperCase()
 }
@@ -140,8 +202,11 @@ function StatCard({ title, value, note, icon, tone, trend }) {
   )
 }
 
-function Dashboard({ employees, attendance }) {
-  const todayRows = attendance.filter((entry) => entry.date === TODAY)
+// Le tableau de bord calcule ses indicateurs à partir des pointages et congés saisis.
+function Dashboard({ employees, attendance, leaveRecords }) {
+  const todayRows = attendance
+    .filter((entry) => entry.date === TODAY)
+    .map((entry) => ({ ...entry, status: getAttendanceStatus(entry, leaveRecords) }))
   const present = todayRows.filter((entry) => entry.status === 'ontime' || entry.status === 'late').length
   const late = todayRows.filter((entry) => entry.status === 'late').length
   const absent = todayRows.filter((entry) => entry.status === 'absent').length
@@ -246,6 +311,7 @@ function Dashboard({ employees, attendance }) {
   )
 }
 
+// Le formulaire gère les informations employé et simule les trois captures biométriques.
 function EmployeeModal({ employee, onClose, onSave }) {
   const [form, setForm] = useState({
     firstName: employee?.firstName ?? '',
@@ -261,6 +327,7 @@ function EmployeeModal({ employee, onClose, onSave }) {
 
   function handleSubmit(event) {
     event.preventDefault()
+    // L'enregistrement est bloqué tant que les trois captures simulées ne sont pas faites.
     if (captures < 3) return
     onSave({ ...form, biometricEnrolled: true })
   }
@@ -321,6 +388,7 @@ function EmployeesPage({ employees, setEmployees, setAttendance }) {
   const [modalOpen, setModalOpen] = useState(false)
 
   function saveEmployee(values) {
+    // Une modification met aussi à jour le nom et le département dans l'historique.
     if (editingEmployee) {
       setEmployees((current) => current.map((employee) => employee.id === editingEmployee.id ? { ...employee, ...values } : employee))
       setAttendance((current) => current.map((entry) => entry.employeeId === editingEmployee.id ? { ...entry, ...values } : entry))
@@ -333,6 +401,7 @@ function EmployeesPage({ employees, setEmployees, setAttendance }) {
     setEditingEmployee(undefined)
   }
 
+  // TanStack Table fournit le tri, la recherche, le filtrage et la pagination de l'annuaire.
   const columns = useMemo(() => [
     {
       accessorKey: 'firstName',
@@ -420,6 +489,19 @@ function EmployeesPage({ employees, setEmployees, setAttendance }) {
   )
 }
 
+// Télécharge un CSV avec séparateur français et BOM pour préserver les accents dans les tableurs.
+function downloadCsv(filename, values) {
+  const csv = `\uFEFF${values.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(';')).join('\r\n')}`
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 function exportCsv(rows, employees) {
   const employeeMap = new Map(employees.map((employee) => [employee.id, employee]))
   const values = [
@@ -429,23 +511,37 @@ function exportCsv(rows, employees) {
       return [entry.date, employee ? `${employee.firstName} ${employee.lastName}` : '', employee?.department ?? '', entry.time || '—', statusLabels[entry.status]]
     }),
   ]
-  const csv = `\uFEFF${values.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(';')).join('\r\n')}`
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `pointages-${TODAY}.csv`
-  document.body.append(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
+  downloadCsv(`pointages-${TODAY}.csv`, values)
 }
 
-function AttendancePage({ employees, attendance }) {
+function exportLeaveCsv(records, employees) {
+  const employeeMap = new Map(employees.map((employee) => [employee.id, employee]))
+  const values = [
+    ['Employé', 'Matricule', 'Département', 'Motif', 'Date de début', 'Date de fin', 'Durée (jours ouvrés)'],
+    ...records.map((record) => {
+      const employee = employeeMap.get(record.employeeId)
+      return [
+        employee ? `${employee.firstName} ${employee.lastName}` : '',
+        record.employeeId,
+        employee?.department ?? '',
+        record.reason,
+        record.startDate,
+        record.endDate,
+        record.durationDays,
+      ]
+    }),
+  ]
+  downloadCsv(`rapport-conges-${TODAY}.csv`, values)
+}
+
+// Affiche les pointages après application des filtres date, département et employé.
+function AttendancePage({ employees, attendance, leaveRecords }) {
   const [dateFilter, setDateFilter] = useState('')
   const [departmentFilter, setDepartmentFilter] = useState('')
   const [employeeFilter, setEmployeeFilter] = useState('')
   const employeeMap = new Map(employees.map((employee) => [employee.id, employee]))
   const rows = attendance
+    .map((entry) => ({ ...entry, status: getAttendanceStatus(entry, leaveRecords) }))
     .filter((entry) => !dateFilter || entry.date === dateFilter)
     .filter((entry) => !employeeFilter || entry.employeeId === employeeFilter)
     .filter((entry) => !departmentFilter || employeeMap.get(entry.employeeId)?.department === departmentFilter)
@@ -484,28 +580,235 @@ function AttendancePage({ employees, attendance }) {
   )
 }
 
+// Saisie administrative des congés, avec calendrier et rapport filtrable.
+function LeavePage({ employees, setAttendance, leaveRecords, setLeaveRecords }) {
+  const [visibleMonth, setVisibleMonth] = useState(() => new Date())
+  const [selectedDate, setSelectedDate] = useState(TODAY)
+  const [form, setForm] = useState({
+    employeeId: '',
+    type: leaveTypes[0],
+    reason: '',
+    startDate: '',
+    endDate: '',
+  })
+  const [formError, setFormError] = useState('')
+  const [employeeFilter, setEmployeeFilter] = useState('')
+  const [departmentFilter, setDepartmentFilter] = useState('')
+  const [periodStart, setPeriodStart] = useState('')
+  const [periodEnd, setPeriodEnd] = useState('')
+  const employeeMap = new Map(employees.map((employee) => [employee.id, employee]))
+  const monthStart = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1)
+  const monthEnd = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 0)
+  const calendarStart = new Date(monthStart)
+  // Le calendrier commence le lundi et garde six semaines pour une grille de taille constante.
+  calendarStart.setDate(calendarStart.getDate() - ((calendarStart.getDay() + 6) % 7))
+  const calendarDays = Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(calendarStart)
+    date.setDate(calendarStart.getDate() + index)
+    return date
+  })
+  const monthRecords = leaveRecords.filter((record) => {
+    const end = new Date(`${record.endDate}T12:00:00`)
+    const start = new Date(`${record.startDate}T12:00:00`)
+    return start <= monthEnd && end >= monthStart
+  })
+  const selectedRecords = leaveRecords.filter((record) => record.startDate <= selectedDate && record.endDate >= selectedDate)
+  const filteredRecords = leaveRecords
+    .filter((record) => !employeeFilter || record.employeeId === employeeFilter)
+    .filter((record) => !departmentFilter || employeeMap.get(record.employeeId)?.department === departmentFilter)
+    .filter((record) => !periodStart || record.endDate >= periodStart)
+    .filter((record) => !periodEnd || record.startDate <= periodEnd)
+    .sort((a, b) => b.startDate.localeCompare(a.startDate))
+  const totalWorkingDays = filteredRecords.reduce((total, record) => total + record.durationDays, 0)
+  const formDuration = form.startDate && form.endDate && form.endDate >= form.startDate
+    ? calculateWorkingDays(form.startDate, form.endDate)
+    : 0
+
+  function updateForm(event) {
+    setForm((current) => ({ ...current, [event.target.name]: event.target.value }))
+    setFormError('')
+  }
+
+  function recordLeave(event) {
+    event.preventDefault()
+    if (form.endDate < form.startDate) {
+      setFormError('La date de fin doit être égale ou postérieure à la date de début.')
+      return
+    }
+
+    const durationDays = calculateWorkingDays(form.startDate, form.endDate)
+    if (!durationDays) {
+      setFormError('La période doit contenir au moins un jour ouvré.')
+      return
+    }
+
+    const hasOverlap = leaveRecords.some((record) => (
+      record.employeeId === form.employeeId &&
+      form.startDate <= record.endDate &&
+      form.endDate >= record.startDate
+    ))
+    if (hasOverlap) {
+      setFormError('Un congé existe déjà pour cet employé sur cette période.')
+      return
+    }
+
+    const record = {
+      id: `LEAVE-${Date.now()}`,
+      employeeId: form.employeeId,
+      type: form.type,
+      reason: form.reason.trim(),
+      startDate: form.startDate,
+      endDate: form.endDate,
+      durationDays,
+    }
+    setLeaveRecords((current) => [record, ...current])
+    setAttendance((current) => synchronizeAttendanceWithLeaves(current, [record]))
+    setForm({ employeeId: '', type: leaveTypes[0], reason: '', startDate: '', endDate: '' })
+    setFormError('')
+  }
+
+  function changeMonth(offset) {
+    setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() + offset, 1))
+  }
+
+  return (
+    <div className="leave-layout">
+      <section className="panel leave-entry-panel no-print">
+        <div className="leave-section-heading">
+          <div><h2>Enregistrer un congé</h2><p>Saisissez les informations depuis la demande manuscrite.</p></div>
+        </div>
+        <form className="leave-entry-form" onSubmit={recordLeave}>
+          <label>Employé
+            <select name="employeeId" value={form.employeeId} onChange={updateForm} required>
+              <option value="">Sélectionner un employé</option>
+              {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.firstName} {employee.lastName} · {employee.id}</option>)}
+            </select>
+          </label>
+          <label>Motif du congé
+            <select name="type" value={form.type} onChange={updateForm}>
+              {leaveTypes.map((type) => <option key={type}>{type}</option>)}
+            </select>
+          </label>
+          <label className="leave-reason-field">Motif / détails
+            <textarea name="reason" value={form.reason} onChange={updateForm} placeholder="Précisez le motif indiqué sur la demande manuscrite" rows="2" required />
+          </label>
+          <div className="leave-date-fields">
+            <label>Date de début<input type="date" name="startDate" value={form.startDate} onChange={updateForm} required /></label>
+            <label>Date de fin<input type="date" name="endDate" value={form.endDate} onChange={updateForm} min={form.startDate || undefined} required /></label>
+          </div>
+          {formDuration > 0 && <div className="leave-duration-preview"><Icon name="calendar" size={15} /> Durée calculée : <strong>{formDuration} jour{formDuration > 1 ? 's' : ''} ouvré{formDuration > 1 ? 's' : ''}</strong></div>}
+          {formError && <p className="leave-form-error" role="alert">{formError}</p>}
+          <button type="submit" className="button button-primary"><Icon name="plus" size={16} /> Enregistrer le congé</button>
+        </form>
+      </section>
+
+      <section className="panel leave-calendar-panel">
+        <div className="leave-section-heading calendar-heading">
+          <div><h2>Calendrier des congés</h2><p>Congés enregistrés par l’administration</p></div>
+          <div className="calendar-controls">
+            <button type="button" onClick={() => changeMonth(-1)} aria-label="Mois précédent">‹</button>
+            <button type="button" onClick={() => changeMonth(1)} aria-label="Mois suivant">›</button>
+          </div>
+        </div>
+        <div className="calendar-month-label">{new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' }).format(visibleMonth)}</div>
+        <div className="leave-calendar" role="grid" aria-label="Calendrier des congés planifiés">
+          {['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((day) => <span className="calendar-weekday" key={day}>{day}</span>)}
+          {calendarDays.map((date) => {
+            const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+            const dayRecords = monthRecords.filter((record) => record.startDate <= dateKey && record.endDate >= dateKey)
+            const inMonth = date.getMonth() === visibleMonth.getMonth()
+            return (
+              <button
+                type="button"
+                role="gridcell"
+                aria-label={`${date.getDate()} ${new Intl.DateTimeFormat('fr-FR', { month: 'long' }).format(date)}${dayRecords.length ? `, ${dayRecords.length} congé${dayRecords.length > 1 ? 's' : ''}` : ''}`}
+                className={`calendar-day${inMonth ? '' : ' calendar-day-muted'}${dateKey === TODAY ? ' calendar-today' : ''}${dateKey === selectedDate ? ' calendar-selected' : ''}${dayRecords.length ? ' calendar-has-leave' : ''}`}
+                key={dateKey}
+                onClick={() => { setSelectedDate(dateKey); setPeriodStart(dateKey); setPeriodEnd(dateKey) }}
+              >
+                <span>{date.getDate()}</span>
+                {dayRecords.length > 0 && <i aria-hidden="true" />}
+              </button>
+            )
+          })}
+        </div>
+        <div className="calendar-legend"><i /> Congé enregistré</div>
+        <div className="planned-leaves">
+          <div className="planned-leaves-heading"><strong>{formatShortDate(selectedDate)}</strong><span>{selectedRecords.length} congé{selectedRecords.length > 1 ? 's' : ''} enregistré{selectedRecords.length > 1 ? 's' : ''}</span></div>
+          {selectedRecords.length ? selectedRecords.map((record) => {
+            const employee = employeeMap.get(record.employeeId)
+            if (!employee) return null
+            return <div className="planned-leave-item" key={record.id}><Avatar employee={employee} small /><span><strong>{employee.firstName} {employee.lastName}</strong><small>{record.reason} · {record.durationDays} jour{record.durationDays > 1 ? 's' : ''} ouvré{record.durationDays > 1 ? 's' : ''}</small></span></div>
+          }) : <p className="no-planned-leaves">Aucun congé enregistré à cette date.</p>}
+        </div>
+      </section>
+
+      <section className="panel table-panel leave-records-panel">
+        <div className="table-toolbar">
+          <div><h2>Rapport des congés</h2><p>{filteredRecords.length} congé{filteredRecords.length > 1 ? 's' : ''} · {totalWorkingDays} jour{totalWorkingDays > 1 ? 's' : ''} ouvré{totalWorkingDays > 1 ? 's' : ''} au total</p></div>
+          <div className="leave-report-actions no-print">
+            <button type="button" className="button button-outline" onClick={() => exportLeaveCsv(filteredRecords, employees)} disabled={!filteredRecords.length}><Icon name="download" size={15} /> Exporter</button>
+            <button type="button" className="button button-outline" onClick={() => window.print()} disabled={!filteredRecords.length}><Icon name="print" size={15} /> Imprimer</button>
+          </div>
+        </div>
+        <div className="history-filters leave-report-filters no-print">
+          <label className="history-filter"><span>Du</span><div><Icon name="calendar" size={16} /><input type="date" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} /></div></label>
+          <label className="history-filter"><span>Au</span><div><Icon name="calendar" size={16} /><input type="date" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} /></div></label>
+          <label className="history-filter"><span>Département</span><div><Icon name="filter" size={16} /><select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)}><option value="">Tous les départements</option>{departments.map((department) => <option key={department}>{department}</option>)}</select></div></label>
+          <label className="history-filter"><span>Employé</span><div><Icon name="users" size={16} /><select value={employeeFilter} onChange={(event) => setEmployeeFilter(event.target.value)}><option value="">Tous les employés</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.firstName} {employee.lastName}</option>)}</select></div></label>
+          {(periodStart || periodEnd || departmentFilter || employeeFilter) && <button type="button" className="text-button clear-filters" onClick={() => { setPeriodStart(''); setPeriodEnd(''); setDepartmentFilter(''); setEmployeeFilter('') }}>Effacer les filtres</button>}
+        </div>
+        <div className="table-scroll">
+          <table className="data-table leave-records-table">
+            <thead><tr><th>Employé</th><th>Département</th><th>Motif</th><th>Période</th><th>Durée ouvrée</th></tr></thead>
+            <tbody>
+              {filteredRecords.length ? filteredRecords.map((record) => {
+                const employee = employeeMap.get(record.employeeId)
+                if (!employee) return null
+                return <tr key={record.id}><td><div className="employee-cell"><Avatar employee={employee} small /><strong>{employee.firstName} {employee.lastName}</strong></div></td><td>{employee.department}</td><td>{record.reason}</td><td>{formatShortDate(record.startDate)} – {formatShortDate(record.endDate)}</td><td>{record.durationDays} jour{record.durationDays > 1 ? 's' : ''}</td></tr>
+              }) : <tr><td colSpan="5" className="empty-table">Aucun congé enregistré pour ces filtres.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 const navigation = [
   { id: 'dashboard', label: 'Tableau de bord', icon: 'dashboard' },
   { id: 'employees', label: 'Employés', icon: 'users' },
   { id: 'attendance', label: 'Pointages', icon: 'history' },
+  { id: 'leave', label: 'Congés', icon: 'calendar' },
 ]
 
+// Composant racine : conserve l'état partagé entre les écrans et affiche la vue sélectionnée.
 function App() {
   const [page, setPage] = useState('dashboard')
   const [employees, setEmployees] = useState(seedEmployees)
-  const [attendance, setAttendance] = useState([...todayAttendance, ...previousAttendance])
+  const [leaveRecords, setLeaveRecords] = useState(loadLeaveRecords)
+  const [attendance, setAttendance] = useState(() => synchronizeAttendanceWithLeaves([...todayAttendance, ...previousAttendance], leaveRecords))
   const [now, setNow] = useState(() => new Date())
 
+  // Met à jour l'heure affichée sans recréer le minuteur à chaque rendu.
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
 
+  useEffect(() => {
+    window.localStorage.setItem('timetrack.leaveRecords', JSON.stringify(leaveRecords))
+  }, [leaveRecords])
+
   const pageTitles = {
     dashboard: ['Vue d’ensemble', 'Voici le résumé de votre entreprise aujourd’hui.'],
     employees: ['Gestion des employés', 'Gérez votre équipe et les enrôlements biométriques.'],
     attendance: ['Historique des pointages', 'Suivez les arrivées et les présences de votre équipe.'],
+    leave: ['Gestion des congés', 'Enregistrez les congés à partir des demandes manuscrites et consultez les rapports.'],
   }
+  const todayRows = attendance
+    .filter((entry) => entry.date === TODAY)
+    .map((entry) => ({ ...entry, status: getAttendanceStatus(entry, leaveRecords) }))
 
   return (
     <div className="app-shell">
@@ -516,7 +819,7 @@ function App() {
         </a>
         <div className="workspace-switcher">
           <span className="workspace-logo">N</span>
-          <span className="workspace-name"><strong>Novalys</strong><small>Administration</small></span>
+          <span className="workspace-name"><strong></strong><small>Administration</small></span>
           <Icon name="chevron" size={15} />
         </div>
         <div className="nav-label">MENU PRINCIPAL</div>
@@ -542,14 +845,23 @@ function App() {
           <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{navigation.find((item) => item.id === page)?.label}</strong></div>
           <div className="topbar-actions"><span className="topbar-date"><Icon name="calendar" size={16} />{formatDate(now)}</span><button type="button" className="notification-button" aria-label="Notifications"><Icon name="bell" size={19} /><i /></button></div>
         </header>
-        <div className="page-content">
+        <div className={`page-content${page === 'leave' ? ' page-content-leave' : ''}`}>
           <div className="page-heading">
             <div><span className="eyebrow">{page === 'dashboard' ? 'MERCREDI · SEMAINE 49' : 'ESPACE ADMINISTRATEUR'}</span><h1>{pageTitles[page][0]}</h1><p>{pageTitles[page][1]}</p></div>
-            {page === 'dashboard' && <span className="dashboard-live"><i /> Données en direct <span className="live-separator">·</span> {now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>}
+            {page === 'dashboard' && (
+              <div className="dashboard-heading-actions">
+                <span className="dashboard-live"><i /> Données en direct <span className="live-separator">·</span> {now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+                <div className="dashboard-report-actions no-print">
+                  <button type="button" className="button button-outline" onClick={() => exportCsv(todayRows, employees)}><Icon name="download" size={15} /> Exporter</button>
+                  <button type="button" className="button button-outline" onClick={() => window.print()}><Icon name="print" size={15} /> Imprimer</button>
+                </div>
+              </div>
+            )}
           </div>
-          {page === 'dashboard' && <Dashboard employees={employees} attendance={attendance} />}
+          {page === 'dashboard' && <Dashboard employees={employees} attendance={attendance} leaveRecords={leaveRecords} />}
           {page === 'employees' && <EmployeesPage employees={employees} setEmployees={setEmployees} setAttendance={setAttendance} />}
-          {page === 'attendance' && <AttendancePage employees={employees} attendance={attendance} />}
+          {page === 'attendance' && <AttendancePage employees={employees} attendance={attendance} leaveRecords={leaveRecords} />}
+          {page === 'leave' && <LeavePage employees={employees} setAttendance={setAttendance} leaveRecords={leaveRecords} setLeaveRecords={setLeaveRecords} />}
           <footer className="app-footer"><span>© 2026 Timetrack · Gestion du temps</span><span>Dernière synchronisation : à l’instant</span></footer>
         </div>
       </main>
