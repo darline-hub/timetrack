@@ -1181,6 +1181,10 @@
   padding: 0 4px;
 }
 
+.history-table {
+  min-width: 930px;
+}
+
 .history-table td {
   height: 53px;
 }
@@ -1698,7 +1702,7 @@
   }
 
   .history-table {
-    min-width: 600px;
+    min-width: 930px;
   }
 
   .table-footer {
@@ -2127,14 +2131,69 @@
   gap: 12px;
 }
 
-.dashboard-report-actions,
 .leave-report-actions {
   display: flex;
   align-items: center;
   gap: 7px;
 }
 
-.dashboard-report-actions .button,
+.dashboard-report-menu {
+  position: relative;
+}
+
+.dashboard-report-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.dashboard-report-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dashboard-report-menu > summary svg {
+  transform: rotate(0);
+  transition: transform .15s ease;
+}
+
+.dashboard-report-menu[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+.report-menu-options {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  min-width: 150px;
+  padding: 5px;
+  border: 1px solid #e6e9ef;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 20px rgba(27, 39, 61, .12);
+}
+
+.report-menu-options button {
+  width: 100%;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  color: #59667a;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  text-align: left;
+}
+
+.report-menu-options button:hover {
+  color: #2e76e8;
+  background: #f3f7ff;
+}
+
 .leave-report-actions .button {
   min-height: 32px;
 }
@@ -2234,10 +2293,11 @@
 }
 
 .leave-records-table {
-  min-width: 720px;
+  min-width: 900px;
 }
 
-.leave-records-table td:nth-child(3) {
+.leave-records-table td:nth-child(4),
+.history-table td:nth-child(6) {
   max-width: 240px;
   white-space: normal;
 }
@@ -2263,15 +2323,6 @@
   .leave-entry-panel,
   .leave-calendar-panel {
     padding: 13px;
-  }
-
-  .dashboard-report-actions {
-    gap: 6px;
-  }
-
-  .dashboard-report-actions .button {
-    min-height: 30px;
-    padding: 0 9px;
   }
 
   .leave-report-actions {

@@ -104,7 +104,7 @@ const statusLabels = {
 }
 
 const departments = ['Marketing', 'Ingénierie', 'Ressources humaines', 'Finance', 'Opérations', 'Design']
-const leaveTypes = ['Congé payé', 'RTT', 'Congé maladie', 'Congé sans solde', 'Absence exceptionnelle']
+const leaveTypes = ['Congé maladie', 'Absence exceptionnelle']
 
 // Compte les jours du lundi au vendredi, dates de début et de fin incluses.
 function calculateWorkingDays(startDate, endDate) {
@@ -120,14 +120,26 @@ function calculateWorkingDays(startDate, endDate) {
   return workingDays
 }
 
-// Un congé saisi par l'administrateur prévaut sur le statut d'absence du pointage.
-function getAttendanceStatus(entry, leaveRecords) {
-  const hasRecordedLeave = leaveRecords.some((record) => (
+function getLeaveRecord(entry, leaveRecords) {
+  return leaveRecords.find((record) => (
     record.employeeId === entry.employeeId &&
     record.startDate <= entry.date &&
     record.endDate >= entry.date
   ))
-  return hasRecordedLeave ? 'leave' : entry.status
+}
+
+// Un congé saisi par l'administrateur prévaut sur le statut d'absence du pointage.
+function getAttendanceStatus(entry, leaveRecords) {
+  return getLeaveRecord(entry, leaveRecords) ? 'leave' : entry.status
+}
+
+function enrichAttendanceEntry(entry, leaveRecords) {
+  const leaveRecord = getLeaveRecord(entry, leaveRecords)
+  return {
+    ...entry,
+    status: getAttendanceStatus(entry, leaveRecords),
+    leaveRecord,
+  }
 }
 
 // Ajoute les jours ouvrés de congé à l'historique et met à jour les pointages existants.
@@ -206,7 +218,7 @@ function StatCard({ title, value, note, icon, tone, trend }) {
 function Dashboard({ employees, attendance, leaveRecords }) {
   const todayRows = attendance
     .filter((entry) => entry.date === TODAY)
-    .map((entry) => ({ ...entry, status: getAttendanceStatus(entry, leaveRecords) }))
+    .map((entry) => enrichAttendanceEntry(entry, leaveRecords))
   const present = todayRows.filter((entry) => entry.status === 'ontime' || entry.status === 'late').length
   const late = todayRows.filter((entry) => entry.status === 'late').length
   const absent = todayRows.filter((entry) => entry.status === 'absent').length
@@ -505,10 +517,19 @@ function downloadCsv(filename, values) {
 function exportCsv(rows, employees) {
   const employeeMap = new Map(employees.map((employee) => [employee.id, employee]))
   const values = [
-    ['Date', 'Employé', 'Département', 'Heure d’arrivée', 'Statut'],
+    ['Date', 'Employé', 'Département', 'Heure d’arrivée', 'Statut', 'Motif de congé', 'Période de congé'],
     ...rows.map((entry) => {
       const employee = employeeMap.get(entry.employeeId)
-      return [entry.date, employee ? `${employee.firstName} ${employee.lastName}` : '', employee?.department ?? '', entry.time || '—', statusLabels[entry.status]]
+      const leaveRecord = entry.leaveRecord
+      return [
+        entry.date,
+        employee ? `${employee.firstName} ${employee.lastName}` : '',
+        employee?.department ?? '',
+        entry.time || '—',
+        statusLabels[entry.status],
+        leaveRecord ? `${leaveRecord.type} — ${leaveRecord.reason}` : '',
+        leaveRecord ? `${leaveRecord.startDate} au ${leaveRecord.endDate}` : '',
+      ]
     }),
   ]
   downloadCsv(`pointages-${TODAY}.csv`, values)
@@ -517,13 +538,14 @@ function exportCsv(rows, employees) {
 function exportLeaveCsv(records, employees) {
   const employeeMap = new Map(employees.map((employee) => [employee.id, employee]))
   const values = [
-    ['Employé', 'Matricule', 'Département', 'Motif', 'Date de début', 'Date de fin', 'Durée (jours ouvrés)'],
+    ['Employé', 'Matricule', 'Département', 'Type de congé', 'Motif saisi', 'Date de début', 'Date de fin', 'Durée (jours ouvrés)'],
     ...records.map((record) => {
       const employee = employeeMap.get(record.employeeId)
       return [
         employee ? `${employee.firstName} ${employee.lastName}` : '',
         record.employeeId,
         employee?.department ?? '',
+        record.type,
         record.reason,
         record.startDate,
         record.endDate,
@@ -541,7 +563,7 @@ function AttendancePage({ employees, attendance, leaveRecords }) {
   const [employeeFilter, setEmployeeFilter] = useState('')
   const employeeMap = new Map(employees.map((employee) => [employee.id, employee]))
   const rows = attendance
-    .map((entry) => ({ ...entry, status: getAttendanceStatus(entry, leaveRecords) }))
+    .map((entry) => enrichAttendanceEntry(entry, leaveRecords))
     .filter((entry) => !dateFilter || entry.date === dateFilter)
     .filter((entry) => !employeeFilter || entry.employeeId === employeeFilter)
     .filter((entry) => !departmentFilter || employeeMap.get(entry.employeeId)?.department === departmentFilter)
@@ -564,13 +586,23 @@ function AttendancePage({ employees, attendance, leaveRecords }) {
         </div>
         <div className="table-scroll">
           <table className="data-table history-table">
-            <thead><tr><th>Date</th><th>Employé</th><th>Département</th><th>Heure d’arrivée</th><th>Statut</th></tr></thead>
+            <thead><tr><th>Date</th><th>Employé</th><th>Département</th><th>Heure d’arrivée</th><th>Statut</th><th>Motif / contexte</th><th>Période de congé</th></tr></thead>
             <tbody>
               {rows.length ? rows.map((entry, index) => {
                 const employee = employeeMap.get(entry.employeeId)
                 if (!employee) return null
-                return <tr key={`${entry.employeeId}-${entry.date}-${index}`}><td>{formatShortDate(entry.date)}</td><td><div className="employee-cell"><Avatar employee={employee} small /><strong>{employee.firstName} {employee.lastName}</strong></div></td><td>{employee.department}</td><td className={entry.time ? 'time-cell' : ''}>{entry.time || '—'}</td><td><StatusBadge status={entry.status} /></td></tr>
-              }) : <tr><td colSpan="5" className="empty-table">Aucun pointage pour les filtres sélectionnés.</td></tr>}
+                return (
+                  <tr key={`${entry.employeeId}-${entry.date}-${index}`}>
+                    <td>{formatShortDate(entry.date)}</td>
+                    <td><div className="employee-cell"><Avatar employee={employee} small /><strong>{employee.firstName} {employee.lastName}</strong></div></td>
+                    <td>{employee.department}</td>
+                    <td className={entry.time ? 'time-cell' : ''}>{entry.time || '—'}</td>
+                    <td><StatusBadge status={entry.status} /></td>
+                    <td>{entry.leaveRecord ? `Pointage non requis — ${entry.leaveRecord.type} : ${entry.leaveRecord.reason}` : '—'}</td>
+                    <td>{entry.leaveRecord ? `${formatShortDate(entry.leaveRecord.startDate)} – ${formatShortDate(entry.leaveRecord.endDate)}` : '—'}</td>
+                  </tr>
+                )
+              }) : <tr><td colSpan="7" className="empty-table">Aucun pointage pour les filtres sélectionnés.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -738,7 +770,7 @@ function LeavePage({ employees, setAttendance, leaveRecords, setLeaveRecords }) 
           {selectedRecords.length ? selectedRecords.map((record) => {
             const employee = employeeMap.get(record.employeeId)
             if (!employee) return null
-            return <div className="planned-leave-item" key={record.id}><Avatar employee={employee} small /><span><strong>{employee.firstName} {employee.lastName}</strong><small>{record.reason} · {record.durationDays} jour{record.durationDays > 1 ? 's' : ''} ouvré{record.durationDays > 1 ? 's' : ''}</small></span></div>
+            return <div className="planned-leave-item" key={record.id}><Avatar employee={employee} small /><span><strong>{employee.firstName} {employee.lastName}</strong><small>{record.type} : {record.reason} · {record.durationDays} jour{record.durationDays > 1 ? 's' : ''} ouvré{record.durationDays > 1 ? 's' : ''}</small></span></div>
           }) : <p className="no-planned-leaves">Aucun congé enregistré à cette date.</p>}
         </div>
       </section>
@@ -760,13 +792,13 @@ function LeavePage({ employees, setAttendance, leaveRecords, setLeaveRecords }) 
         </div>
         <div className="table-scroll">
           <table className="data-table leave-records-table">
-            <thead><tr><th>Employé</th><th>Département</th><th>Motif</th><th>Période</th><th>Durée ouvrée</th></tr></thead>
+            <thead><tr><th>Employé</th><th>Département</th><th>Type de congé</th><th>Motif saisi</th><th>Période</th><th>Durée ouvrée</th></tr></thead>
             <tbody>
               {filteredRecords.length ? filteredRecords.map((record) => {
                 const employee = employeeMap.get(record.employeeId)
                 if (!employee) return null
-                return <tr key={record.id}><td><div className="employee-cell"><Avatar employee={employee} small /><strong>{employee.firstName} {employee.lastName}</strong></div></td><td>{employee.department}</td><td>{record.reason}</td><td>{formatShortDate(record.startDate)} – {formatShortDate(record.endDate)}</td><td>{record.durationDays} jour{record.durationDays > 1 ? 's' : ''}</td></tr>
-              }) : <tr><td colSpan="5" className="empty-table">Aucun congé enregistré pour ces filtres.</td></tr>}
+                return <tr key={record.id}><td><div className="employee-cell"><Avatar employee={employee} small /><strong>{employee.firstName} {employee.lastName}</strong></div></td><td>{employee.department}</td><td>{record.type}</td><td>{record.reason}</td><td>{formatShortDate(record.startDate)} – {formatShortDate(record.endDate)}</td><td>{record.durationDays} jour{record.durationDays > 1 ? 's' : ''}</td></tr>
+              }) : <tr><td colSpan="6" className="empty-table">Aucun congé enregistré pour ces filtres.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -808,7 +840,7 @@ function App() {
   }
   const todayRows = attendance
     .filter((entry) => entry.date === TODAY)
-    .map((entry) => ({ ...entry, status: getAttendanceStatus(entry, leaveRecords) }))
+    .map((entry) => enrichAttendanceEntry(entry, leaveRecords))
 
   return (
     <div className="app-shell">
@@ -851,10 +883,13 @@ function App() {
             {page === 'dashboard' && (
               <div className="dashboard-heading-actions">
                 <span className="dashboard-live"><i /> Données en direct <span className="live-separator">·</span> {now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
-                <div className="dashboard-report-actions no-print">
-                  <button type="button" className="button button-outline" onClick={() => exportCsv(todayRows, employees)}><Icon name="download" size={15} /> Exporter</button>
-                  <button type="button" className="button button-outline" onClick={() => window.print()}><Icon name="print" size={15} /> Imprimer</button>
-                </div>
+                <details className="dashboard-report-menu no-print">
+                  <summary className="button button-outline">Générer un rapport <Icon name="chevron" size={15} /></summary>
+                  <div className="report-menu-options">
+                    <button type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; exportCsv(todayRows, employees) }}><Icon name="download" size={15} /> Exporter</button>
+                    <button type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; window.print() }}><Icon name="print" size={15} /> Imprimer</button>
+                  </div>
+                </details>
               </div>
             )}
           </div>
